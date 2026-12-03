@@ -1,0 +1,10 @@
+{
+  "name": "selection-translator-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local loopback translation server powered by the official local Codex CLI (ChatGPT subscription, no reverse proxy).",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

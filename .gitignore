@@ -1,0 +1,4 @@
+.DS_Store
+desktop/LocalTranslator.app/
+*.log
+node_modules/
