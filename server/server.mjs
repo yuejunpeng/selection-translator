@@ -88,7 +88,9 @@ function resolveCodexBinary() {
         ]
       : [
           join(home, '.local', 'bin', 'codex'),
+          join(home, '.npm-global', 'bin', 'codex'),
           '/usr/local/bin/codex',
+          '/usr/bin/codex',
         ];
   for (const p of candidates) {
     if (existsSync(p)) return p;
@@ -115,40 +117,77 @@ function prepareStaticModelCatalog() {
   }
 }
 
-function detectMacSystemProxy() {
-  if (process.platform !== 'darwin') return {};
-  if (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.ALL_PROXY) {
+function detectSystemProxy() {
+  if (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.ALL_PROXY || process.env.all_proxy) {
     return {};
   }
-  try {
-    const out = execFileSync('/usr/sbin/scutil', ['--proxy'], {
-      encoding: 'utf8',
-      timeout: 2000,
-    });
-    const get = (key) => {
-      const m = out.match(new RegExp(`^\\s*${key}\\s*:\\s*(.+)$`, 'm'));
-      return m ? m[1].trim() : null;
-    };
-    const env = {};
-    if (get('HTTPSEnable') === '1' && get('HTTPSProxy') && get('HTTPSPort')) {
-      const url = `http://${get('HTTPSProxy')}:${get('HTTPSPort')}`;
-      env.HTTPS_PROXY = url;
-      env.https_proxy = url;
+  if (process.platform === 'darwin') {
+    try {
+      const out = execFileSync('/usr/sbin/scutil', ['--proxy'], {
+        encoding: 'utf8',
+        timeout: 2000,
+      });
+      const get = (key) => {
+        const m = out.match(new RegExp(`^\\s*${key}\\s*:\\s*(.+)$`, 'm'));
+        return m ? m[1].trim() : null;
+      };
+      const env = {};
+      if (get('HTTPSEnable') === '1' && get('HTTPSProxy') && get('HTTPSPort')) {
+        const url = `http://${get('HTTPSProxy')}:${get('HTTPSPort')}`;
+        env.HTTPS_PROXY = url;
+        env.https_proxy = url;
+      }
+      if (get('HTTPEnable') === '1' && get('HTTPProxy') && get('HTTPPort')) {
+        const url = `http://${get('HTTPProxy')}:${get('HTTPPort')}`;
+        env.HTTP_PROXY = url;
+        env.http_proxy = url;
+      }
+      if (!env.HTTPS_PROXY && get('SOCKSEnable') === '1' && get('SOCKSProxy') && get('SOCKSPort')) {
+        const url = `socks5h://${get('SOCKSProxy')}:${get('SOCKSPort')}`;
+        env.ALL_PROXY = url;
+        env.all_proxy = url;
+      }
+      return env;
+    } catch {
+      return {};
     }
-    if (get('HTTPEnable') === '1' && get('HTTPProxy') && get('HTTPPort')) {
-      const url = `http://${get('HTTPProxy')}:${get('HTTPPort')}`;
-      env.HTTP_PROXY = url;
-      env.http_proxy = url;
-    }
-    if (get('SOCKSEnable') === '1' && get('SOCKSProxy') && get('SOCKSPort')) {
-      const url = `socks5h://${get('SOCKSProxy')}:${get('SOCKSPort')}`;
-      env.ALL_PROXY = url;
-      env.all_proxy = url;
-    }
-    return env;
-  } catch {
-    return {};
   }
+  if (process.platform === 'linux') {
+    // Support Ubuntu GNOME manual system proxy (e.g. Clash Verge / Mihomo)
+    try {
+      const gget = (schema, key) =>
+        execFileSync('gsettings', ['get', schema, key], { encoding: 'utf8', timeout: 1500 })
+          .trim()
+          .replace(/^'|'$/g, '');
+      if (gget('org.gnome.system.proxy', 'mode') !== 'manual') return {};
+      const env = {};
+      const httpsHost = gget('org.gnome.system.proxy.https', 'host');
+      const httpsPort = Number(gget('org.gnome.system.proxy.https', 'port'));
+      if (httpsHost && httpsPort > 0) {
+        const url = `http://${httpsHost}:${httpsPort}`;
+        env.HTTPS_PROXY = url;
+        env.https_proxy = url;
+      }
+      const httpHost = gget('org.gnome.system.proxy.http', 'host');
+      const httpPort = Number(gget('org.gnome.system.proxy.http', 'port'));
+      if (httpHost && httpPort > 0) {
+        const url = `http://${httpHost}:${httpPort}`;
+        env.HTTP_PROXY = url;
+        env.http_proxy = url;
+      }
+      const socksHost = gget('org.gnome.system.proxy.socks', 'host');
+      const socksPort = Number(gget('org.gnome.system.proxy.socks', 'port'));
+      if (socksHost && socksPort > 0) {
+        const url = `socks5h://${socksHost}:${socksPort}`;
+        env.ALL_PROXY = url;
+        env.all_proxy = url;
+      }
+      return env;
+    } catch {
+      return {};
+    }
+  }
+  return {};
 }
 
 function normalizeInputText(raw, cleanPdf = false) {
@@ -262,7 +301,7 @@ class CodexAppServerClient {
 
   async _start() {
     this.codexVersion = this.getVersion();
-    const proxyEnv = detectMacSystemProxy();
+    const proxyEnv = detectSystemProxy();
     const catalogPath = prepareStaticModelCatalog();
 
     const args = [
